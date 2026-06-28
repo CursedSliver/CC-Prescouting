@@ -1,0 +1,13 @@
+{
+  "name": "cc-prescouting",
+  "version": "1.0.0",
+  "description": "A workspace comparing RC4-style PRNG implementations (WebAssembly vs JS reference)",
+  "type": "module",
+  "scripts": {
+    "build": "bash build.sh",
+    "serve": "python3 -m http.server 8000",
+    "test": "node --test test/"
+  },
+  "author": "",
+  "license": "UNLICENSED"
+}

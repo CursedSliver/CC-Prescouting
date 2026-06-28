@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CC-Prescouting</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <main class="container">
+        <header>
+            <h1>CC-Prescouting</h1>
+            <p class="subtitle">Random number generator workspace.</p>
+        </header>
+
+        <section class="compute-panel" id="computePanel">
+            <div class="config-grid">
+                <label class="field">
+                    <span class="field-label">seed</span>
+                    <input
+                        type="text"
+                        id="seedInput"
+                        class="field-input"
+                        value="aaaaa"
+                        maxlength="5"
+                        spellcheck="false"
+                        autocomplete="off"
+                    >
+                </label>
+                <label class="field">
+                    <span class="field-label">startCount</span>
+                    <input
+                        type="text"
+                        inputmode="numeric"
+                        id="startCountInput"
+                        class="field-input"
+                        value="0"
+                        spellcheck="false"
+                        autocomplete="off"
+                    >
+                </label>
+                <label class="field">
+                    <span class="field-label">amount</span>
+                    <input
+                        type="text"
+                        inputmode="numeric"
+                        id="amountInput"
+                        class="field-input"
+                        value="100"
+                        spellcheck="false"
+                        autocomplete="off"
+                    >
+                </label>
+            </div>
+            <div class="field-error" id="fieldError" role="alert" aria-live="polite"></div>
+            <div class="config-hint">Use * as wildcards in seed displays to alphabetically iterate across seeds.</div>
+
+            <button type="button" class="compute-button" id="computeButton">
+                compute spells
+            </button>
+
+            <div class="progress-row" id="progressRow" hidden>
+                <span class="progress-label">Progress:</span>
+                <span class="progress-value" id="progressValue">0 / 0</span>
+            </div>
+
+            <div class="download-row" id="downloadRow" hidden>
+                <a class="download-link" id="downloadLink" download="spells.bin">Download spells.bin</a>
+                <span class="download-meta" id="downloadMeta"></span>
+            </div>
+        </section>
+    </main>
+
+    <script type="module" src="src/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,228 @@
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #0f172a;
+    color: #e2e8f0;
+    min-height: 100vh;
+    line-height: 1.5;
+}
+
+.container {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 2.5rem 1.5rem;
+}
+
+header {
+    text-align: center;
+    margin-bottom: 2rem;
+}
+
+header h1 {
+    font-size: 1.875rem;
+    font-weight: 700;
+    color: #f8fafc;
+    letter-spacing: -0.02em;
+}
+
+.subtitle {
+    color: #94a3b8;
+    margin-top: 0.5rem;
+    font-size: 0.95rem;
+}
+
+.status-panel {
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 10px;
+    padding: 1.25rem 1.5rem;
+    margin-bottom: 1.5rem;
+}
+
+.status-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.95rem;
+}
+
+.status-label {
+    color: #94a3b8;
+    font-weight: 500;
+}
+
+.status-value {
+    color: #f8fafc;
+    font-weight: 600;
+    font-family: "SF Mono", Menlo, monospace;
+}
+
+.status-value.ok { color: #4ade80; }
+.status-value.fail { color: #f87171; }
+.status-value.pending { color: #facc15; }
+
+.compute-panel {
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 10px;
+    padding: 1.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+}
+
+.config-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 1rem;
+    min-width: 0;
+}
+
+.config-grid .field {
+    min-width: 0;
+}
+
+.config-grid .field-input {
+    width: 100%;
+    min-width: 0;
+}
+
+@media (max-width: 540px) {
+    .config-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.field-label {
+    color: #94a3b8;
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.field-input {
+    background: #0f172a;
+    color: #f8fafc;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 0.6rem 0.75rem;
+    font-size: 1rem;
+    font-family: "SF Mono", Menlo, monospace;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.field-input:focus {
+    border-color: #60a5fa;
+    box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.25);
+}
+
+.field-input.invalid {
+    border-color: #f87171;
+    box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.2);
+}
+
+.field-error {
+    color: #f87171;
+    font-size: 0.85rem;
+    min-height: 1.1em;
+}
+
+.config-hint {
+    margin: auto;
+    text-align: center;
+    color: #94a3b8;
+    font-size: 0.85rem;
+    line-height: 1.4;
+}
+
+.compute-button {
+    background: #2563eb;
+    color: #f8fafc;
+    border: none;
+    border-radius: 8px;
+    padding: 1rem 1.5rem;
+    font-size: 1.1rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    transition: background-color 0.15s ease, transform 0.05s ease;
+}
+
+.compute-button:hover:not(:disabled) {
+    background: #1d4ed8;
+}
+
+.compute-button:active:not(:disabled) {
+    transform: translateY(1px);
+}
+
+.compute-button:disabled {
+    background: #475569;
+    color: #cbd5e1;
+    cursor: not-allowed;
+}
+
+.progress-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #0f172a;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 0.75rem 1rem;
+    font-size: 0.95rem;
+}
+
+.progress-label {
+    color: #94a3b8;
+    font-weight: 500;
+}
+
+.progress-value {
+    color: #f8fafc;
+    font-weight: 600;
+    font-family: "SF Mono", Menlo, monospace;
+}
+
+.download-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+    background: #0f172a;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 0.75rem 1rem;
+    font-size: 0.95rem;
+}
+
+.download-link {
+    color: #60a5fa;
+    text-decoration: none;
+    font-weight: 600;
+    font-family: "SF Mono", Menlo, monospace;
+}
+
+.download-link:hover {
+    text-decoration: underline;
+}
+
+.download-meta {
+    color: #94a3b8;
+    font-size: 0.85rem;
+    font-family: "SF Mono", Menlo, monospace;
+}
