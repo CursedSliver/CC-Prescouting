@@ -12,7 +12,7 @@ export const gfdRanges = (() => {
         for (let ii = 0; ii < 1; ii += 0.15) {
             const result = bases[i] + ii;
             if (result < 1) {
-                set.add(result);
+                set.add(1 - result);
             }
         } 
     }

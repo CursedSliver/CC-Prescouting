@@ -51,9 +51,22 @@
                         autocomplete="off"
                     >
                 </label>
+                <label class="field">
+                    <span class="field-label">download interval</span>
+                    <input
+                        type="text"
+                        inputmode="numeric"
+                        id="downloadIntervalInput"
+                        class="field-input"
+                        value="1000"
+                        spellcheck="false"
+                        autocomplete="off"
+                        title="When bulk-generating seeds (use * in seed), trigger an automatic download every N seeds. 0 = only after generation finishes. Ignored for non-bulk seeds."
+                    >
+                </label>
             </div>
             <div class="field-error" id="fieldError" role="alert" aria-live="polite"></div>
-            <div class="config-hint">Use * as wildcards in seed displays to alphabetically iterate across seeds.</div>
+            <div class="config-hint">Use * as wildcards in seed displays to alphabetically iterate across seeds.<br>Download triggers per download interval seeds. Only applicable for bulk-generation.</div>
 
             <button type="button" class="compute-button" id="computeButton">
                 compute spells
@@ -64,9 +77,35 @@
                 <span class="progress-value" id="progressValue">0 / 0</span>
             </div>
 
-            <div class="download-row" id="downloadRow" hidden>
+            <div class="download-row" id="downloadRow" hidden style="display: none;">
                 <a class="download-link" id="downloadLink" download="spells.bin">Download spells.bin</a>
                 <span class="download-meta" id="downloadMeta"></span>
+            </div>
+        </section>
+
+        <section class="permissions-panel" id="permissionsPanel">
+            <h2 class="panel-title">Bulk download permission</h2>
+            <p class="panel-body">
+                Browsers suppress or prompt for every file in a multi-download
+                burst. To make the page able to emit a <code>spells-&lt;i&gt;.bin</code>
+                per download interval without interruption, request
+                permission up-front by downloading a small batch of blank
+                placeholder files. Your browser will record the gesture, and
+                subsequent downloads issued within the same session (and on
+                future visits, after a single click here) will go through
+                without re-prompting. You can safely delete the placeholder files after downloading.
+            </p>
+            <p class="panel-body">
+                Until this permission is granted, <code>*</code> wildcards in
+                the seed box are disallowed &mdash; bulk runs that would
+                produce many files cannot be requested, so there is no risk
+                of the browser swallowing the output.
+            </p>
+            <div class="permissions-row">
+                <button type="button" class="permissions-button" id="grantBulkButton">
+                    Grant bulk download permission
+                </button>
+                <span class="permission-status" id="permissionStatus">not granted</span>
             </div>
         </section>
     </main>

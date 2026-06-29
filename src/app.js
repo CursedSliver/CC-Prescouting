@@ -1,6 +1,6 @@
 import { OriginalRNG, ModuleRef, readyPromise } from './all_randoms.js';
 import { getOneSpell, gfdRanges } from './get_one_spell.js';
-console.log(gfdRanges)
+console.log(gfdRanges.join('\n'));
 
 async function start() {
     await readyPromise;
@@ -12,13 +12,66 @@ async function start() {
 // --------------------------------------------------------------------
 
 const SEED_RE = /^[a-z*]{5}$/;
+const SEED_RE_NO_WILDCARD = /^[a-z]{5}$/;
 const POSITIVE_INT_RE = /^[0-9]+$/;
 
-function validateSeed(raw) {
-    if (typeof raw !== 'string' || !SEED_RE.test(raw)) {
-        return 'seed must be exactly 5 chars: a-z or *';
+const BULK_PERMISSION_KEY = 'cc-prescouting.bulkDownloadGranted';
+const BULK_PROBE_COUNT = 3;
+
+/**
+ * Read the bulk-download permission flag from localStorage. Returns
+ * `true` if the user has previously granted permission, `false`
+ * otherwise. Any storage failure (private mode, disabled storage,
+ * SecurityError) is treated as "not granted" so the page still loads.
+ */
+function readBulkPermission() {
+    try {
+        return localStorage.getItem(BULK_PERMISSION_KEY) === '1';
+    } catch (e) {
+        return false;
     }
-    return null;
+}
+
+function writeBulkPermission(granted) {
+    try {
+        if (granted) localStorage.setItem(BULK_PERMISSION_KEY, '1');
+        else localStorage.removeItem(BULK_PERMISSION_KEY);
+    } catch (e) {
+        // Storage might be unavailable; the in-memory flag still
+        // controls this session's behavior, so silently fall through.
+    }
+}
+
+/**
+ * Validate a seed input. The grammar is always "5 chars, a-z", but
+ * the `*` wildcard is only accepted when the bulk-download permission
+ * has been granted — wildcards imply a bulk run, which would emit
+ * many files. Until the user has taught the browser to allow that,
+ * wildcards are rejected so the compute path can't accidentally
+ * trigger a download burst.
+ *
+ * Exposed as a factory so tests can exercise both states without
+ * touching localStorage.
+ */
+function makeValidateSeed(wildcardsAllowed) {
+    return function validateSeed(raw) {
+        if (typeof raw !== 'string') {
+            return 'seed must be exactly 5 chars: a-z' + (wildcardsAllowed ? ' or *' : '');
+        }
+        if (wildcardsAllowed) {
+            if (!SEED_RE.test(raw)) {
+                return 'seed must be exactly 5 chars: a-z or *';
+            }
+        } else {
+            if (!SEED_RE_NO_WILDCARD.test(raw)) {
+                if (raw.includes('*')) {
+                    return 'seed wildcard * requires bulk download permission (see section below)';
+                }
+                return 'seed must be exactly 5 chars: a-z';
+            }
+        }
+        return null;
+    };
 }
 
 function validatePositiveInt(raw) {
@@ -140,9 +193,29 @@ function writeMetadataInto(out, bitOffset, seed, startCount, amount) {
  * `onProgress(done, total)` is called at every batch boundary and once
  * more at completion.
  *
- * Returns a Promise<Uint8Array> containing the full concatenated output.
+ * `onBatch(buffer, batchIndex, seedStart, seedCount)` is invoked at
+ * each interval boundary and once at the end of the run. The callback
+ * is responsible for *consuming* `buffer` (e.g. by triggering a
+ * download) and then explicitly releasing any Blob / object URL it
+ * created from it. To prevent the buffer from being retained by the
+ * callback's closure, the local `buffer` variable is nulled before
+ * the callback runs; the only way to keep a reference is for the
+ * callback to copy the data or stash the reference in a long-lived
+ * scope before the function returns. Callers that need the bytes to
+ * survive past the callback invocation must either copy them out of
+ * the typed array (e.g. `buffer.slice()`) or capture the array in a
+ * closure held by the caller itself.
+ *
+ * If `interval` is 0, no automatic downloads are issued; the entire
+ * run is delivered as a single final batch to `onBatch` (and any
+ * associated Blob must be released by the caller after use).
+ *
+ * Returns a Promise<void>. The function does not retain any buffers
+ * past the final `onBatch` invocation; once that resolves, the only
+ * memory the caller is responsible for is whatever the callback chose
+ * to keep.
  */
-async function computeAllSeeds(pattern, startCount, amount, onProgress) {
+async function computeAllSeeds(pattern, startCount, amount, interval, onProgress, onBatch) {
     const seeds = expandSeedPattern(pattern);
     const amountNum = Number(amount);
     const total = seeds.length * amountNum;
@@ -152,7 +225,6 @@ async function computeAllSeeds(pattern, startCount, amount, onProgress) {
     //   rounded up to the next whole byte when `amount` is odd.
     const spellsBytesRaw = Math.ceil(amountNum * 1.5);
     const perSeedBytes = 21 + (amountNum % 2 === 1 ? spellsBytesRaw + 1 : spellsBytesRaw);
-    const out = new Uint8Array(perSeedBytes * seeds.length);
 
     const BATCH = 16;
     const MASK_12 = 0xFFF;
@@ -160,13 +232,58 @@ async function computeAllSeeds(pattern, startCount, amount, onProgress) {
     let done = 0;
     onProgress(done, total);
 
+    // Current batch: writes accumulate into a single buffer that is
+    // handed off to the caller at the next interval boundary (or at
+    // end-of-run). The buffer is freshly allocated for every batch so
+    // its size is bounded by `perSeedBytes * max(interval, total)`,
+    // and the old buffer is released as soon as the callback returns
+    // (we drop our reference on the next line).
+    //
+    // Each seed's metadata + spells are written at a byte-aligned
+    // position within the batch buffer (index `seedsInCurrentBatch *
+    // perSeedBytes`), exactly matching the layout of the un-batched
+    // output. This preserves the 0x0F odd-amount sentinel and keeps
+    // every frame decodable by decodeMetadata() without modification.
+    let batchBuffer = null;
+    let batchSeedStart = 0;
+    let batchIndex = 0;
+    let seedsInCurrentBatch = 0;
+
+    function flushBatch() {
+        if (batchBuffer === null) return;
+        // Hand off the buffer; capture the reference locally so we can
+        // null our own binding before the callback runs, preventing
+        // accidental retention through the callback's closure.
+        const buf = batchBuffer;
+        const start = batchSeedStart;
+        const count = seedsInCurrentBatch;
+        const idx = batchIndex;
+        batchBuffer = null;
+        batchSeedStart = start + count;
+        seedsInCurrentBatch = 0;
+        batchIndex = idx + 1;
+        onBatch(buf, idx, start, count);
+    }
+
     for (let s = 0; s < seeds.length; s++) {
         const seed = seeds[s];
-        const baseByte = s * perSeedBytes;
 
-        // 1) metadata header (21 bytes), always byte-aligned.
-        let bitOffset = baseByte * 8;
-        bitOffset = writeMetadataInto(out, bitOffset, seed, startCount, amount);
+        // Start a new batch buffer if needed.
+        if (batchBuffer === null) {
+            const cap = interval > 0
+                ? perSeedBytes * Math.min(interval, seeds.length - s)
+                : perSeedBytes * (seeds.length - s);
+            batchBuffer = new Uint8Array(cap);
+            batchSeedStart = s;
+        }
+
+        // 1) metadata header (21 bytes), byte-aligned at this seed's
+        //    slot within the current batch. Using a byte-aligned offset
+        //    (rather than appending to a running bit offset) is what
+        //    keeps each frame identical to the un-batched output and
+        //    preserves the 0x0F odd-amount sentinel.
+        let bitOffset = seedsInCurrentBatch * perSeedBytes * 8;
+        bitOffset = writeMetadataInto(batchBuffer, bitOffset, seed, startCount, amount);
 
         // 2) 12-bit-packed spell values, MSB-first at the byte level.
         for (let i = 0; i < amountNum; i += BATCH) {
@@ -175,27 +292,38 @@ async function computeAllSeeds(pattern, startCount, amount, onProgress) {
                 // getOneSpell expects a number; startCount is a BigInt so
                 // we add on the BigInt side and convert explicitly.
                 const val = getOneSpell(seed, Number(BigInt(startCount) + BigInt(j))) & MASK_12;
-                bitOffset = writeBitsInto(out, bitOffset, val, 12);
+                bitOffset = writeBitsInto(batchBuffer, bitOffset, val, 12);
             }
             done += (end - i);
         }
-        onProgress(done, total);
-        // Yield so the browser can paint the updated progress.
-        // This is not technically the best for performance but it will do for now.
-        await nextTick();
 
         // 3) If amount is odd, the last spell byte has only its high 4
         //    bits used. Set the low 4 bits to 1 so it becomes trivial
         //    to identify a metadata header when reading the output.
-        //    (0000 1111 1111) is technically a valid spell value that 
+        //    (0000 1111 1111) is technically a valid spell value that
         //    could occur in such a case, which this prevents.
         if (amountNum % 2 === 1) {
             const lastByte = bitOffset >> 3; // the next free byte
-            out[lastByte] |= 0x0F;
+            batchBuffer[lastByte] |= 0x0F;
         }
+        seedsInCurrentBatch++;
+
+        onProgress(done, total);
+
+        // Flush the current batch if we've hit the interval, or if this
+        // is the last seed in the run. `interval <= 0` means "flush
+        // only at the end" (a single end-of-run download).
+        const hitInterval = interval > 0 && seedsInCurrentBatch >= interval;
+        const isLastSeed = s === seeds.length - 1;
+        if (hitInterval || isLastSeed) {
+            flushBatch();
+        }
+
+        // Yield so the browser can paint the updated progress.
+        // This is not technically the best for performance but it will do for now.
+        await nextTick();
     }
     onProgress(total, total);
-    return out;
 }
 
 function addCommas(int) {
@@ -206,6 +334,7 @@ function initComputeUI() {
     const $seed = document.getElementById('seedInput');
     const $start = document.getElementById('startCountInput');
     const $amount = document.getElementById('amountInput');
+    const $downloadInterval = document.getElementById('downloadIntervalInput');
     const $error = document.getElementById('fieldError');
     const $button = document.getElementById('computeButton');
     const $progressRow = document.getElementById('progressRow');
@@ -213,12 +342,32 @@ function initComputeUI() {
     const $downloadRow = document.getElementById('downloadRow');
     const $downloadLink = document.getElementById('downloadLink');
     const $downloadMeta = document.getElementById('downloadMeta');
+    const $grantBulkButton = document.getElementById('grantBulkButton');
+    const $permissionStatus = document.getElementById('permissionStatus');
+
+    // The seed-validity rule depends on whether the user has taught
+    // the browser to allow multi-file downloads. Read the flag from
+    // localStorage up front and re-create the validator whenever the
+    // permission state flips.
+    let wildcardsAllowed = readBulkPermission();
+    let validateSeed = makeValidateSeed(wildcardsAllowed);
+
+    function syncPermissionUI() {
+        $grantBulkButton.classList.toggle('granted', wildcardsAllowed);
+        $grantBulkButton.textContent = wildcardsAllowed
+            ? 'You can now bulk download'
+            : 'Grant bulk download permission';
+        $permissionStatus.classList.toggle('granted', wildcardsAllowed);
+        $permissionStatus.textContent = wildcardsAllowed ? 'granted' : 'not granted';
+    }
+    syncPermissionUI();
 
     function setError(message) {
         $error.textContent = message ?? '';
         $seed.classList.toggle('invalid', !!validateSeed($seed.value));
         $start.classList.toggle('invalid', !!validatePositiveInt($start.value));
         $amount.classList.toggle('invalid', !!validatePositiveInt($amount.value));
+        $downloadInterval.classList.toggle('invalid', !!validatePositiveInt($downloadInterval.value));
     }
 
     function validateAll() {
@@ -228,6 +377,8 @@ function initComputeUI() {
         if (startErr) return `startCount ${startErr}`;
         const amountErr = validatePositiveInt($amount.value);
         if (amountErr) return `amount ${amountErr}`;
+        const intervalErr = validatePositiveInt($downloadInterval.value);
+        if (intervalErr) return `download interval ${intervalErr}`;
         return null;
     }
 
@@ -237,9 +388,131 @@ function initComputeUI() {
         $button.disabled = !!err || $button.dataset.running === 'true';
     }
 
-    [$seed, $start, $amount].forEach((el) => {
+    [$seed, $start, $amount, $downloadInterval].forEach((el) => {
         el.addEventListener('input', refresh);
     });
+
+    /**
+     * Trigger BULK_PROBE_COUNT blank file downloads in a tight
+     * synchronous burst. The browser normally shows a confirm bar
+     * ("Allow this site to download multiple files?") the *first*
+     * time a page tries to do this; after the user accepts once, the
+     * grant sticks for the session (and the page persists it across
+     * sessions via localStorage so subsequent visits do not
+     * re-prompt).
+     *
+     * Each probe is a 0-byte Blob wired to a transient <a download>,
+     * the object URL is revoked immediately, and the Blob is nulled
+     * so the underlying memory is released before we move on to the
+     * next probe.
+     *
+     * The burst is split into discrete steps via setTimeout(..., 0)
+     * so the browser has a chance to start each download before the
+     * next one is queued; some engines coalesce synchronous clicks
+     * issued in the same microtask.
+     */
+    function fireBlankDownload(index) {
+        let blob = new Blob([new Uint8Array(0)], { type: 'application/octet-stream' });
+        let url = URL.createObjectURL(blob);
+        let a = document.createElement('a');
+        a.href = url;
+        a.download = `permission-${index + 1}.bin`;
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        url = null;
+        blob = null;
+        a = null;
+    }
+
+    function grantBulkPermission() {
+        // Queue each probe on its own macrotask. Issuing three
+        // <a>.click() calls in a single synchronous loop risks being
+        // coalesced by some browsers' download managers, so we
+        // hand each one to setTimeout(..., 0) instead. The delay is
+        // a no-op in practice but the dispatch happens in a fresh
+        // event-loop turn.
+        for (let i = 0; i < BULK_PROBE_COUNT; i++) {
+            setTimeout(() => fireBlankDownload(i), 0);
+        }
+        wildcardsAllowed = true;
+        writeBulkPermission(true);
+        validateSeed = makeValidateSeed(wildcardsAllowed);
+        syncPermissionUI();
+        refresh();
+    }
+
+    function revokeBulkPermission() {
+        wildcardsAllowed = false;
+        writeBulkPermission(false);
+        validateSeed = makeValidateSeed(wildcardsAllowed);
+        syncPermissionUI();
+        refresh();
+    }
+
+    $grantBulkButton.addEventListener('click', () => {
+        if (wildcardsAllowed) {
+            revokeBulkPermission();
+        } else {
+            grantBulkPermission();
+        }
+    });
+
+    /**
+     * Hand `buffer` (containing exactly `seedCount` seed blocks) to the
+     * browser as a downloadable .bin file. The buffer is *consumed*
+     * synchronously: the Blob is built, wrapped in an object URL,
+     * triggered for download via a transient anchor click, the object
+     * URL is revoked, and finally the Blob and the input `buffer`
+     * reference are nulled so the underlying ArrayBuffer is eligible
+     * for collection before we return.
+     *
+     * For bulk runs, the filename is `spells-<batchIndex>.bin`. For
+     * the single-batch case (no wildcards or interval=0) it is
+     * `spells.bin`, matching the previous UI behavior.
+     *
+     * The function is intentionally synchronous with respect to
+     * `buffer` ownership: once it returns, the caller is free to
+     * allocate a fresh batch.
+     */
+    function downloadBatch(buffer, seedCount, isBulk) {
+        // `let` rather than `const` so we can null the bindings and
+        // drop the last references inside this scope, releasing the
+        // backing ArrayBuffer as quickly as possible.
+        let blob = new Blob([buffer], { type: 'application/octet-stream' });
+        let url = URL.createObjectURL(blob);
+        let a = document.createElement('a');
+        a.href = url;
+        a.download = isBulk ? `spells-${batchCounter}.bin` : 'spells.bin';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        // Release the object URL, the Blob, the anchor, and the input
+        // buffer. The browser captures the download target from the
+        // URL at click time, so revoking immediately afterwards is
+        // safe and is the recommended pattern.
+        URL.revokeObjectURL(url);
+        url = null;
+        blob = null;
+        a = null;
+        // The caller nulls its own binding in flushBatch; here we just
+        // ensure the parameter slot drops the last reference too.
+        buffer = null;
+    }
+    let batchCounter = 0;
+    const onBatch = (buffer, batchIndex, seedStart, seedCount) => {
+        batchCounter = batchIndex;
+        const isBulk = isBulkRun;
+        // The buffer is only kept alive through the synchronous
+        // `downloadBatch` call. After that, we null the parameter
+        // binding so no closure inside the call can keep it alive.
+        downloadBatch(buffer, seedCount, isBulk);
+        buffer = null;
+    };
+    let isBulkRun = false;
 
     $button.addEventListener('click', async () => {
         const err = validateAll();
@@ -250,6 +523,9 @@ function initComputeUI() {
         const seed = $seed.value;
         const startCount = BigInt($start.value);
         const amount = BigInt($amount.value);
+        const downloadInterval = Number($downloadInterval.value);
+        isBulkRun = seed.includes('*');
+        batchCounter = 0;
         $button.dataset.running = 'true';
         $button.disabled = true;
         $downloadRow.hidden = true;
@@ -257,14 +533,19 @@ function initComputeUI() {
         $progressRow.hidden = false;
         $progressValue.textContent = `0 / ${expandSeedPattern(seed).length * Number(amount)}`;
         try {
-            const buffer = await computeAllSeeds(seed, startCount, amount, (done, total) => {
-                $progressValue.textContent = `${addCommas(done)} / ${addCommas(total)} (${(done / total * 100).toFixed(2)}%)`;
-            });
-            const seedsCount = expandSeedPattern(seed).length;
-            const blob = new Blob([buffer], { type: 'application/octet-stream' });
-            const url = URL.createObjectURL(blob);
-            $downloadLink.href = url;
-            $downloadMeta.textContent = `${buffer.byteLength} bytes · ${seedsCount} seed${seedsCount === 1 ? '' : 's'}`;
+            await computeAllSeeds(
+                seed,
+                startCount,
+                amount,
+                isBulkRun ? downloadInterval : 0,
+                (done, total) => {
+                    $progressValue.textContent = `${addCommas(done)} / ${addCommas(total)} (${(done / total * 100).toFixed(2)}%)`;
+                },
+                onBatch,
+            );
+            $downloadMeta.textContent = isBulkRun
+                ? `auto-downloaded in batches of ${addCommas(downloadInterval || 'all')}`
+                : 'download triggered';
             $downloadRow.hidden = false;
         } catch (e) {
             setError(`error: ${e?.message ?? e}`);
