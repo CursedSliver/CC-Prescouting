@@ -16,8 +16,16 @@ export const gfdRanges = (() => {
             }
         } 
     }
-    set.add(1);
-    return Array.from(set).sort((a, b) => a - b).filter(x => x < 1);
+    const result = Array.from(set).sort((a, b) => a - b).filter(x => x < 1);
+    // Filter all ranges less than 5 * EPSILON to eliminte floating point errors
+    for (let i = 0; i < result.length; i++) {
+        if (i === 0) { continue; }
+        if (result[i] - result[i - 1] < 5 * Number.EPSILON) {
+            result.splice(i - 1, 1);
+            i--;
+        }
+    }
+    return result;
 })();
 export function getOneSpell(seed, count) {
     ModuleRef.seedrandom(seed+'/'+count);

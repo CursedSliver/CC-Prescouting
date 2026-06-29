@@ -1,5 +1,6 @@
 import { OriginalRNG, ModuleRef, readyPromise } from './all_randoms.js';
 import { getOneSpell, gfdRanges } from './get_one_spell.js';
+console.log(gfdRanges)
 
 async function start() {
     await readyPromise;
